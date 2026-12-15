@@ -1,35 +1,50 @@
-# `oteldemo` - OpenTelemetry Demo (Astronomy Shop)
+# OpenTelemetry Demo (Astronomy Shop)
 
-Production-scale example: 11 SLOs across the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo) microservices, generated Prometheus rules, and Grafana dashboards for browsing every SLO. Written for SREs evaluating opensloctl who have not used OpenSLO before - read top to bottom to go from a clean machine to flipping a chaos flag and watching an SLO burn.
+This example runs 11 SLOs across the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo) microservices, with generated Prometheus rules and Grafana dashboards for browsing every SLO. It's for SREs evaluating opensloctl who haven't used OpenSLO before. Read top to bottom to go from a clean machine to flipping a chaos flag and watching an SLO burn.
 
 ## Contents
 
-- [1. Deploy the demo](#1-deploy-the-demo)
-- [2. Read the SLOs](#2-read-the-slos)
-- [3. Break an SLO and watch it burn](#3-break-an-slo-and-watch-it-burn)
-- [4. Iterate](#4-iterate)
-- [5. Reference](#5-reference)
-- [6. Background](#6-background)
+- [Before you begin](#before-you-begin)
+- [Deploy the demo](#deploy-the-demo)
+- [Read the SLOs](#read-the-slos)
+- [Break an SLO and watch it burn](#break-an-slo-and-watch-it-burn)
+- [Iterate](#iterate)
+- [Reference](#reference)
+- [Background](#background)
 
-## 1. Deploy the demo
+## Before you begin
 
-### 1.1 Prerequisites
+You need `docker`, `kind`, `helm`, `kubectl`, and either `mise` (which provides `go` and `promtool`) or both tools installed yourself. Allow about 5 minutes and ~10 GB of disk for the chart to pull images and start pods.
 
-- `docker`, `kind`, `helm`, `kubectl`
-- `mise` provides `go`, `promtool` (or install both yourself)
-- About 5 minutes and ~10 GB of disk for the chart to pull images and pods to start
+## Deploy the demo
 
-### 1.2 Run
+### Run the harness
 
-```bash
-cd examples/oteldemo
+1. Change to the example directory:
 
-make verify      # parse every spec, fail-loudly on bad YAML/SLO refs
-make generate    # write examples/oteldemo/rules/<slo>-rules.yaml
-make start-demo  # create kind cluster, helm install otel-demo, sync ConfigMaps
-```
+   ```bash
+   cd examples/oteldemo
+   ```
 
-### 1.3 Access
+2. Parse every spec and fail loudly on bad YAML or SLO references:
+
+   ```bash
+   make verify
+   ```
+
+3. Write `examples/oteldemo/rules/SLO_NAME-rules.yaml` for each SLO, where `SLO_NAME` is the SLO's `metadata.name`:
+
+   ```bash
+   make generate
+   ```
+
+4. Create the kind cluster, install the otel-demo Helm chart, and sync the ConfigMaps:
+
+   ```bash
+   make start-demo
+   ```
+
+### Access the UIs
 
 The chart's `frontend` service proxies most UI traffic on `localhost:8080`. Use that single port-forward for everything except Prometheus itself.
 
@@ -42,31 +57,37 @@ The chart's `frontend` service proxies most UI traffic on `localhost:8080`. Use 
 
 The two dashboards you'll use are `OpenSLO - Manage SLOs` (all SLOs, one row each) and `OpenSLO - SLO detail` (single SLO drilldown). Drill from the list by clicking any row.
 
-### 1.4 Checkpoint
+### Verify the deployment
 
-Before reading dashboards, confirm Prometheus picked up the rules:
+1. Before reading dashboards, confirm that Prometheus picked up the rules:
 
-```bash
-open http://localhost:9090/rules
-```
+   ```bash
+   open http://localhost:9090/rules
+   ```
 
-You should see `openslo-sli-recordings-` and `openslo-alerts-` groups, one per SLO. No rules means the ConfigMap sync failed or Prometheus hasn't reloaded - re-run `make -C examples/oteldemo sync`.
+   You should see `openslo-sli-recordings-` and `openslo-alerts-` groups, one per SLO. No rules means the ConfigMap sync failed or Prometheus hasn't reloaded.
 
-## 2. Read the SLOs
+2. If the groups are missing, re-run the sync:
 
-### 2.1 Manage SLOs dashboard
+   ```bash
+   make -C examples/oteldemo sync
+   ```
 
-One row per SLO. Five columns:
+## Read the SLOs
+
+### Manage SLOs dashboard
+
+One row per SLO, with five columns:
 
 | Column | Source metric | Meaning |
 |---|---|---|
-| Service Level Objective | `openslo_slo_info` | SLO name (e.g. `ad-latency`). |
-| Objective % | `openslo_slo_objective * 100` | Target percentage from the spec (e.g. 95.00). |
+| Service Level Objective | `openslo_slo_info` | SLO name (for example, `ad-latency`). |
+| Objective % | `openslo_slo_objective * 100` | Target percentage from the spec (for example, 95.00). |
 | Period SLI | `(1 - openslo_sli_error_rate_30d) * 100` | Success ratio over the 30-day window. Always compared against the Objective column to its left. |
-| Status | `openslo_slo_status` | Categorical 0-3 from current burn rate. See legend below. |
+| Status | `openslo_slo_status` | Categorical 0-3 from current burn rate. See the legend below. |
 | Budget Left % | `openslo_slo_period_error_budget_remaining * 100` | Remaining error budget for the spec's `timeWindow` (28d here). 100 = untouched, 0 = exhausted. |
 
-**Status legend** (0-3 enum, colored background):
+The Status column uses this legend (colored background):
 
 | Value | Label | Trigger on `openslo_slo_current_burn_rate` |
 |---|---|---|
@@ -77,18 +98,18 @@ One row per SLO. Five columns:
 
 These thresholds come from the SRE Workbook burn-rate reference points (1x = on pace, 6x = one hour of budget gone in 10 minutes, 14.4x = one hour of budget gone in 5 minutes).
 
-**Budget Left bands**: green >= 50%, yellow >= 15%, red otherwise. A healthy dashboard shows every Status cell "Healthy" and every Budget Left cell green.
+Budget Left bands: green >= 50%, yellow >= 15%, red otherwise. A healthy dashboard shows every Status cell "Healthy" and every Budget Left cell green.
 
-### 2.2 SLO detail dashboard
+### SLO detail dashboard
 
-Drill into any row. The URL pins `var-slo=<name>` and `var-datasource=<uid>`. Layout:
+Drill into any row. The URL pins `var-slo=SLO_NAME` and `var-datasource=DATASOURCE_UID`, where `SLO_NAME` is the SLO name and `DATASOURCE_UID` is the Prometheus datasource UID. Layout:
 
-```
+```text
 +-------------------------------------------+--------+
-|  ## ad-latency                            |  SLO   |  <- markdown header (name,
-|  95% of GET /api/data ad fetches ...      |  95%   |     description, target)
+|  ## payment-availability                  |  SLO   |  <- markdown header (name,
+|  99% of POST /api/checkout ...            |  99%   |     description, target)
 |                                           |        |
-|  **Target:** 0.95                         |        |
+|  **Target:** 0.99                         |        |
 +-------------------------------------------+--------+
 |  SLI  (28d success rate %)                | 28d SLI|
 |  100% — — — — — — — — — — — — — — — —    | 99.something|
@@ -102,9 +123,9 @@ Drill into any row. The URL pins `var-slo=<name>` and `var-datasource=<uid>`. La
 +-------------------------------------------+--------+
 ```
 
-**SLO** (top-right stat): the spec's target as a percentage. e.g. an `ad-latency` spec with target 0.95 reads 95.00%.
+**SLO** (top-right stat): the spec's target as a percentage. For example, a `payment-availability` spec with target 0.99 reads 99.00%.
 
-**SLI** (left timeseries): the 28-day success rate rolling over time. Read it as: "during the last 28d, what fraction of requests succeeded?" A flat line at the target means the SLO is exactly met; a line below means the SLO is currently being missed; a line above means headroom.
+**SLI** (left timeseries): the 28-day success rate rolling over time. Read it as "during the last 28d, what fraction of requests succeeded?" A flat line at the target means the SLO is exactly met; a line below means the SLO is currently being missed; a line above means headroom.
 
 **28d SLI** (right stat): the same metric as a single number (latest value over the 30-day window in the `SLO detail` time range so you can compare to the spec time window).
 
@@ -112,11 +133,11 @@ Drill into any row. The URL pins `var-slo=<name>` and `var-datasource=<uid>`. La
 
 **28d Remaining Error Budget** (right stat): latest burndown value as a percentage. Color-coded green/yellow/red at 50%/15% cutoffs (same as the list dashboard).
 
-**Error Budget Burn Rate** (left timeseries): burn rate multiplier over multiple short windows. Multiple lines render so you can spot both spike burns and sustained burns. y=1 means on budget pace (<=1x is healthy); upper lines crossing 14.4 alert the page severity (see section 3).
+**Error Budget Burn Rate** (left timeseries): burn rate multiplier over multiple short windows. Multiple lines render so you can spot both spike burns and sustained burns. y=1 means on budget pace (<=1x is healthy); upper lines crossing 14.4 alert the page severity (see [Break an SLO and watch it burn](#break-an-slo-and-watch-it-burn)).
 
 **Current Burn Rate** (right stat): current burn rate multiplier (no unit, raw scale). 0.5x = burning slowly, 1x = on pace, 14.4x = burning fast enough to exhaust the budget in hours.
 
-### 2.3 Panel -> recording rule map
+### Panel-to-recording-rule map
 
 Every number on the dashboard is a recording rule, queryable directly in Prometheus.
 
@@ -132,44 +153,48 @@ Every number on the dashboard is a recording rule, queryable directly in Prometh
 | Detail Burndown ts | `openslo_slo_period_error_budget_remaining * 100` (range) |
 | Detail Burn Rate ts | `openslo_slo_current_burn_rate` (range) |
 
-## 3. Break an SLO and watch it burn
+## Break an SLO and watch it burn
 
-### 3.1 Set a chaos flag
+### Set a chaos flag
 
-Open `http://localhost:8080/feature` in a tab. The flagd UI lists feature flags per service. Pick one - `adServiceFailure` is the easiest to observe because it stops the ad service outright. Toggle it on and reload the store UI; ad calls start failing.
+1. Open `http://localhost:8080/feature`. The flagd UI lists feature flags per service.
+2. Pick a flag. `adServiceFailure` is the easiest to observe because it stops the ad service outright.
+3. Toggle it on and reload the store UI. Ad calls start failing.
 
-### 3.2 What to observe, in order
+### Observe the burn
 
-Within a short window after flipping the flag:
+Within a short window after flipping the flag, you see these changes in order:
 
-1. Detail Burn Rate timeseries spikes above 14.4 (fast tier fires fast).
-2. Alerting list shows Pending, then Firing (Section 3.3).
-3. List Status column for that SLO flips Healthy -> Breached.
+1. The Detail Burn Rate timeseries spikes above 14.4 (fast tier fires fast).
+2. The alerting list shows Pending, then Firing (see [Alerts in Grafana](#alerts-in-grafana)).
+3. The List Status column for that SLO flips from Healthy to Breached.
 4. List Budget Left % starts climbing down.
-5. Detail Burndown timeseries slopes downward.
+5. The Detail Burndown timeseries slopes downward.
 
-If you see only some of these, refresh the panel query (drill-down to detail, then back to the list row).
+If you see only some of these, refresh the panel query by drilling down to detail and then back to the list row.
 
-### 3.3 Alerts in Grafana
+### Alerts in Grafana
 
-Prom rules surface under **Alerting > Alert rules > Data source-managed**. Filter to source = Prometheus (UID `webstore-metrics`). You'll see groups prefixed `openslo-alerts-<slo-name>`. Two severities per SLO:
+Prometheus rules surface under **Alerting > Alert rules > Data source-managed**. Filter to source = Prometheus (UID `webstore-metrics`). You'll see one `openslo-alerts-` group per SLO, with two severities:
 
 - `page`: tier fast (5m AND 1h at 14.4x) OR tier slow (30m AND 6h at 6x). Fires fast.
 - `ticket`: tier fast (2h AND 1d at 3x) OR tier slow (6h AND 3d at 1x). Fires on sustained, slower burn.
 
 The April 2016 SRE Workbook chapter on alerting on SLOs is what tuned these numbers.
 
-### 3.4 Recovery
+### Recovery
 
-Disable the flag. Status stays "Breached" for as long as the longest window in the worst tier is still elevated - roughly an hour for `page-fast-1h`, six hours for `page-slow-6h`. The status gauge, burndown, and budget stat all lag the underlying metric by the largest window of their respective recording rules.
+Disable the flag. Status stays "Breached" for as long as the longest window in the worst tier is still elevated: roughly an hour for `page-fast-1h`, six hours for `page-slow-6h`. The status gauge, burndown, and budget stat all lag the underlying metric by the largest window of their respective recording rules.
 
-### 3.5 Chaos flag to SLO
+### Chaos flag to SLO
+
+The chaos flags map to SLOs like this:
 
 | flagd flag | SLO |
 |---|---|
 | `adServiceFailure` | `ad-availability` |
 | `cartServiceFailure` | `cart-availability` |
-| `paymentServiceUnreachable` | `payment-unreachable` |
+| `paymentServiceUnreachable` | `payment-availability` |
 | `recommendationCacheFailure` | `recommendation-availability` |
 | `imageSlowLoad` | `image-loading-latency` |
 | `kafkaQueueProblems` | `order-processing-latency` |
@@ -177,73 +202,125 @@ Disable the flag. Status stays "Breached" for as long as the longest window in t
 | `productCatalogFailure` | `product-catalog-availability` |
 | `adServiceHighCpu` | `ad-latency` |
 
-Note: the spec label `chaos_flag` matches the intuitive name, not the flagd JSON canonical name. If you're chasing a flag via the OpenSLO spec, look for the friendly string above; if you're chasing it via flagd's API, the JSON keys are different (e.g. `adFailure` not `adServiceFailure`). Both forms exist intentionally.
+The spec label `chaos_flag` matches the intuitive name, not the flagd JSON canonical name. If you're chasing a flag through the OpenSLO spec, look for the friendly string above; if you're chasing it through flagd's API, the JSON keys are different (for example, `adFailure` not `adServiceFailure`). Both forms exist intentionally.
 
-## 4. Iterate
+## Iterate
 
-Quick recipes for the three edits you'll likely make first.
+These are the three edits you're likely to make first.
 
-### 4.1 Change an SLO spec
+### Change an SLO spec
 
-```bash
-$EDITOR examples/oteldemo/specs/<slo>.yaml     # edit target, description, indicator source
-make -C examples/oteldemo verify                # spec refs still resolve
-make -C examples/oteldemo generate              # rewrites rules/<slo>-rules.yaml
-make -C examples/oteldemo sync                  # push ConfigMap, reload Prometheus
-```
+1. Edit the spec:
 
-### 4.2 Change the colletor bucket list
+   ```bash
+   $EDITOR examples/oteldemo/specs/SLO.yaml
+   ```
 
-```bash
-$EDITOR examples/oteldemo/kind/values.yaml       # extend the explicit bucket list
-make -C examples/oteldemo start-demo            # idempotent - re-renders Helm chart
-# then
-make -C examples/oteldemo sync                  # rules + dashboards
-```
+   Replace `SLO` with the spec filename stem. Use this to change a target, description, or indicator source.
 
-### 4.3 Change a dashboard
+2. Check that spec references still resolve:
 
-The dashboard JSON is generated from `deploy/mixins/<name>.jsonnet`, not edited directly.
+   ```bash
+   make -C examples/oteldemo verify
+   ```
 
-```bash
-$EDITOR deploy/mixins/<name>.jsonnet
-make -C deploy/mixins release    # generate + sync-legacy + rules + lint-rules
-make -C examples/oteldemo sync   # ConfigMap push
-```
+3. Regenerate the rules file:
 
-### 4.4 Teardown
+   ```bash
+   make -C examples/oteldemo generate
+   ```
 
-```bash
-make -C examples/oteldemo stop-demo   # deletes the kind cluster
-make -C examples/oteldemo clean       # rm -rf rules/
-```
+4. Push the ConfigMap and reload Prometheus:
 
-## 5. Reference
+   ```bash
+   make -C examples/oteldemo sync
+   ```
 
-### 5.1 SLO inventory
+### Change the collector bucket list
 
-11 SLOs, one per spec file under `specs/`. Latency SLOs use `ratioMetric` over classic-bucket `traces_span_metrics_*` rather than `thresholdMetric` - see [Section 6.2](#62-indicator-shape-latency-slos).
+1. Extend the explicit bucket list:
+
+   ```bash
+   $EDITOR examples/oteldemo/kind/values.yaml
+   ```
+
+2. Re-render the Helm chart (idempotent on an existing cluster):
+
+   ```bash
+   make -C examples/oteldemo start-demo
+   ```
+
+3. Sync the rules and dashboards:
+
+   ```bash
+   make -C examples/oteldemo sync
+   ```
+
+### Change a dashboard
+
+The dashboard JSON is generated from `deploy/mixins/NAME.jsonnet`, not edited directly. Replace `NAME` with the jsonnet filename stem.
+
+1. Edit the mixin:
+
+   ```bash
+   $EDITOR deploy/mixins/NAME.jsonnet
+   ```
+
+2. Regenerate (generate + sync-legacy + rules + lint-rules):
+
+   ```bash
+   make -C deploy/mixins release
+   ```
+
+3. Push the ConfigMaps:
+
+   ```bash
+   make -C examples/oteldemo sync
+   ```
+
+### Teardown
+
+1. Delete the kind cluster:
+
+   ```bash
+   make -C examples/oteldemo stop-demo
+   ```
+
+2. Remove the generated rules directory:
+
+   ```bash
+   make -C examples/oteldemo clean
+   ```
+
+## Reference
+
+### SLO inventory
+
+11 SLOs, one per spec file under `specs/`. Latency SLOs use `ratioMetric` over classic-bucket `traces_span_metrics_*` rather than `thresholdMetric`; see [Indicator shape for latency SLOs](#indicator-shape-for-latency-slos).
 
 | SLO | Service | Type | Target | Bucket / label | Chaos flag |
 |---|---|---|---|---|---|
 | `ad-availability` | ad | availability | 0.99 | - | `adServiceFailure` |
-| `ad-latency` | ad | latency | 0.95 | `le="2000"` | `adServiceHighCpu` |
+| `ad-latency` | ad | latency | 0.99 | `le="2000"` | `adServiceHighCpu` |
 | `cart-availability` | cart | availability | 0.99 | - | `cartServiceFailure` |
-| `frontend-availability` | frontend | availability | 0.95 | - | - |
+| `frontend-availability` | frontend | availability | 0.99 | - | - |
 | `image-loading-latency` | image-provider | latency | 0.95 | `le="2000"` | `imageSlowLoad` |
-| `order-processing-latency` | checkout | latency | 0.95 | `le="60000"` | `kafkaQueueProblems` |
-| `payment-unreachable` | checkout | availability | 0.99 | - | `paymentServiceUnreachable` |
+| `order-processing-latency` | checkout | latency | 0.95 | `le="300000"` | `kafkaQueueProblems` |
+| `payment-availability` | checkout | availability | 0.99 | - | `paymentServiceUnreachable` |
 | `post-order-email-availability` | email | availability | 0.95 | - | `emailMemoryLeak` |
 | `post-order-email-latency` | email | latency | 0.95 | `le="30000"` | `emailMemoryLeak` |
 | `product-catalog-availability` | productcatalogservice | availability | 0.95 | - | `productCatalogFailure` |
 | `recommendation-availability` | recommendationservice | availability | 0.95 | - | `recommendationCacheFailure` |
 
-### 5.2 Layout
+### Layout
 
-```
+The example contains these files:
+
+```text
 oteldemo/
 ├── kind/                              # kind cluster + Helm harness
 │   ├── kind-config.yaml               # cluster spec
+│   ├── kustomization.yaml
 │   ├── values.yaml                    # Helm chart overrides (bucket list,
 │   │                                  #   span_metrics connector wiring,
 │   │                                  #   enable-feature flags)
@@ -251,20 +328,22 @@ oteldemo/
 │   │                                  #   initial ConfigMap sync
 │   ├── teardown.sh                    # delete kind cluster
 │   └── sync.sh                        # re-apply ConfigMaps after make generate
-├── rules/                             # generated YAML (gitignored after clean)
-├── specs/                             # 11 SLOs + 3 helper files
+├── rules/                             # generated YAML (removed by make clean)
+├── specs/                             # 11 SLOs + 4 helper files
 │   ├── services.yaml                  # inventory of demo services
 │   ├── alert-conditions.yaml          # 8 reusable AlertConditions
 │   ├── alert-policies.yaml            # 8 AlertPolicies wrapping them
 │   ├── notification-target-engineers.yaml
-│   ├── <slo>-availability.yaml        # 7 availability SLOs
-│   └── <slo>-latency.yaml             # 4 latency SLOs
+│   ├── *-availability.yaml             # 7 availability SLOs
+│   └── *-latency.yaml                  # 4 latency SLOs
 ├── Makefile                           # verify / generate / start-demo /
 │                                      #   stop-demo / sync / clean
 └── README.md                          # this file
 ```
 
-### 5.3 Make targets
+### Make targets
+
+The example's Makefile provides these targets:
 
 | Target | Effect |
 |---|---|
@@ -276,13 +355,13 @@ oteldemo/
 | `make sync` | `kind/sync.sh` - replaces `openslo-rules` and `openslo-dashboards` ConfigMaps (delete + create to avoid the 256 KiB annotation ceiling), reloads Prometheus. |
 | `make clean` | Removes `rules/`. |
 
-## 6. Background
+## Background
 
-These sections explain *why* the dashboards look the way they do. Skim them if you're debugging; skip if you're just deploying.
+These sections explain why the dashboards look the way they do. Skim them if you're debugging; skip them if you're only deploying.
 
-### 6.1 Alerting strategy
+### Alerting strategy
 
-Each SLO references 8 AlertConditions - two severities (page, ticket), each with two paired tiers of short+long windows:
+Each SLO references 8 AlertPolicies: two severities (page, ticket), each with two paired tiers of short+long windows.
 
 | Tier | windows | threshold | meaning |
 |---|---|---|---|
@@ -293,28 +372,28 @@ Each SLO references 8 AlertConditions - two severities (page, ticket), each with
 
 Within a tier conditions AND. Across tiers within a severity conditions OR. So `page` fires on `(fast-5m AND fast-1h) OR (slow-30m AND slow-6h)`.
 
-Condition **name suffix `-<lookbackWindow>` is mandatory** - the generator strips it to derive the tier. `burnrate-page-fast-5m` and `burnrate-page-fast-1h` both belong to tier `burnrate-page-fast` and get AND-ed. Renaming either breaks the pairing.
+The condition name suffix `-<lookbackWindow>` is mandatory: the generator strips it to derive the tier. `burnrate-page-fast-5m` and `burnrate-page-fast-1h` both belong to tier `burnrate-page-fast` and get AND-ed. Renaming either breaks the pairing.
 
-Conditions and policies live once in `alert-conditions.yaml` and `alert-policies.yaml`. Each SLO references the same 8 conditions - no per-SLO alert duplication.
+Conditions and policies live once in `alert-conditions.yaml` and `alert-policies.yaml`. Each SLO references the same 8 conditions, with no per-SLO alert duplication.
 
-### 6.2 Indicator shape (latency SLOs)
+### Indicator shape for latency SLOs
 
 The 4 latency SLOs use `ratioMetric(counter=true)`:
 
-```
-good   = sum(rate(traces_span_metrics_duration_milliseconds_bucket{..., le="<value_ms>"}[<window>]))
-total  = sum(rate(traces_span_metrics_calls_total{...}[<window>]))
+```text
+good   = sum(rate(traces_span_metrics_duration_milliseconds_bucket{..., le="VALUE_MS"}[WINDOW]))
+total  = sum(rate(traces_span_metrics_calls_total{...}[WINDOW]))
 error  = 1 - good / total
 ```
 
-The `le=` boundary must exist in the connector's bucket list. The otel-demo chart defaults miss the longer envelopes, so `kind/values.yaml` extends the bucket list to include `30s` and `60s` for `post-order-email-latency` (`le="30000"`) and `order-processing-latency` (`le="60000"`).
+Replace `VALUE_MS` with the bucket boundary in milliseconds and `WINDOW` with the recording window. The `le=` boundary must exist in the connector's bucket list. The otel-demo chart defaults miss the longer envelopes, so `kind/values.yaml` extends the bucket list with `30s`, `60s`, `120s`, and `300s`. That covers `post-order-email-latency` (`le="30000"`), `order-processing-latency` (`le="300000"`), and the shorter latency SLOs (`le="2000"`).
 
-Why ratio over `histogram_quantile(...) > <threshold>`: Prom 3.x filter semantics collapses raw scalar comparisons to filter semantics - `histogram_quantile(...) > 2000` returns the quantile unchanged, not a 0/1 series, so it can't drive a ratio SLI over a 30-day window without an explicit `bool` modifier in the comparison. Native exponential histograms have no `le="..."` series, so the per-threshold fraction can't be expressed at all. Classic-bucket ratio is the shape that reads as a continuous value across rolling windows.
+Why ratio over `histogram_quantile(...) > <threshold>`: Prometheus 3.x filter semantics collapses raw scalar comparisons to filter semantics, so `histogram_quantile(...) > 2000` returns the quantile unchanged, not a 0/1 series, and it can't drive a ratio SLI over a 30-day window without an explicit `bool` modifier in the comparison. Native exponential histograms have no `le="..."` series, so the per-threshold fraction can't be expressed at all. Classic-bucket ratio is the shape that reads as a continuous value across rolling windows.
 
-### 6.3 Why kind + Helm
+### Why kind and Helm
 
-Docker compose bind mounts struggle when the same target dir needs both upstream and custom content, or has other mounts layering in. Kubernetes ConfigMaps sidestep both. The upstream otel-demo chart ships Prometheus and Grafana with their sidecar pattern enabled, so we layer our ConfigMaps on without touching the chart.
+Docker compose bind mounts struggle when the same target dir needs both upstream and custom content, or has other mounts layering in. Kubernetes ConfigMaps sidestep both. The upstream otel-demo chart ships Prometheus and Grafana with their sidecar pattern enabled, so the harness layers its ConfigMaps on without touching the chart.
 
-### 6.4 When to use this kind
+### When to use this kind
 
 `multi-window-multi-burn-rate` is the recommended SRE Workbook pattern (§ 6) for any SLO you care about. It catches sudden spikes (fast tier, short window, high multiplier) and sustained moderate burns (slow tier, long window, lower multiplier) while rejecting noise (the AND within a tier). Trade down to [`multi-burn-rate`](../multi-burn-slo/README.md) if you don't want the AND pairing; trade down further to [`burn-rate`](../api-latency-slo/README.md) for the simplest possible single-window.
