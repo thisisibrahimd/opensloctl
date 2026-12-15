@@ -1,24 +1,27 @@
-# `multi-burn-slo` - Payment availability with multi-burn-rate alerting
+# Payment availability with multi-burn-rate alerting
 
-Demonstrates the [`multi-burn-rate`](../README.md#multi-burn-rate--sre-%C2%A75) alerting strategy (SRE Workbook § 5). Multiple burn rate windows OR-ed together per severity - no short/long AND pairing.
+This example shows the [`multi-burn-rate`](../../README.md#multi-burn-rate) strategy (SRE Workbook § 5): multiple burn rate windows OR-ed together per severity, with no short/long AND pairing. Use it when you want several thresholds per severity without tiers. After you run it, you have one rules file with a page alert and a ticket alert.
 
 ## Strategy
 
-Two or more burn rate windows per severity. Each condition contributes one expression to the alert. The alert fires when **any** condition fires (OR). There's no AND tiering like the multi-window variant.
+Each severity has two or more burn rate windows. Each condition contributes one expression to the alert, and the alert fires when any condition fires (OR). There's no AND tiering like the multi-window variant.
 
-A typical setup mirrors the [Burn Rate Alerts table from the SRE Workbook](https://sre.google/workbook/alerting-on-slos/#5-multiple-burn-rate-alerts):
+A typical setup mirrors the [Burn Rate Alerts table from the SRE Workbook](https://sre.google/workbook/alerting-on-slos/#5-multiple-burn-rate-alerts). The four conditions in this example are:
 
-| Severity | Condition | Lookback | Threshold | Time to burn half the budget |
-|---|---|---|---|---|
-| page | 36x | 5 m | fastest possible spike detection | min |
-| page | 6x | 30 m | catches sustained spike | 5 h |
-| ticket | 3x | 2 h | moderate sustained rate | 10 h |
-| ticket | 1x | 6 h | the slow burn at the SLO rate | 30 d |
+| Severity | Burn rate | Lookback | Behavior |
+|---|---|---|---|
+| page | 36x | 5 m | fastest possible spike detection |
+| page | 6x | 30 m | catches sustained spike |
+| ticket | 3x | 2 h | moderate sustained rate |
+| ticket | 1x | 6 h | the slow burn at the SLO rate |
 
 ## Files
 
-```
+The bundle contains these specs:
+
+```text
 multi-burn-slo/
+├── README.md
 ├── service.yaml                       # "payments" service
 ├── sli.yaml                           # ratioMetric: success / total payment requests
 ├── alert-condition-36x.yaml           # condition: kind: multi-burn-rate, 36x / 5m
@@ -35,6 +38,8 @@ multi-burn-slo/
 ```
 
 ## Spec diagram
+
+The conditions and policies for both severities connect like this:
 
 ```text
    page severity                            ticket severity
@@ -60,38 +65,57 @@ multi-burn-slo/
   All four are referenced from the same SLO via spec.alertPolicies.
 ```
 
-## Generated rules (highlights)
+## Run the example
 
-The generator renders a single file `payment-availability-rules.yaml` containing recording rules plus the `openslo-alerts-payment-availability` group with two `MultiBurnRate` alerts (one per severity):
+From the repository root:
+
+1. Validate the specs:
+
+   ```bash
+   opensloctl validate -f examples/multi-burn-slo
+   ```
+
+2. Generate the rules:
+
+   ```bash
+   opensloctl generate -f examples/multi-burn-slo -o output/
+   ```
+
+3. Confirm that `payment-availability-rules.yaml` exists:
+
+   ```bash
+   ls output/
+   ```
+
+## Generated rules
+
+The generator renders `payment-availability-rules.yaml` with recording rules and an `openslo-alerts-payment-availability` group with two `MultiBurnRate` alerts, one per severity:
 
 ```yaml
-- alert: PaymentAvailabilityMultiBurnRate           # page
+- alert: PaymentAvailabilityMultiBurnRatePage
   expr: |-
-    (openslo_sli_error_rate_5m{openslo_slo_name="payment-availability"} / (1 - openslo_slo_objective{openslo_slo_name="payment-availability"}) >= 36.000000)
+    (
+    openslo_sli_error_rate_5m{openslo_slo_name="payment-availability"} / (1 - openslo_slo_objective{openslo_slo_name="payment-availability"}) >= 36.000000)
     or
-    (openslo_sli_error_rate_30m{openslo_slo_name="payment-availability"} / (1 - openslo_slo_objective{openslo_slo_name="payment-availability"}) >= 6.000000)
+    (
+    openslo_sli_error_rate_30m{openslo_slo_name="payment-availability"} / (1 - openslo_slo_objective{openslo_slo_name="payment-availability"}) >= 6.000000)
+  for: 2m
   labels:
-    severity: page
-
-- alert: PaymentAvailabilityMultiBurnRate           # ticket
+    openslo_alert_severity: page
+- alert: PaymentAvailabilityMultiBurnRateTicket
   expr: |-
-    (openslo_sli_error_rate_2h{openslo_slo_name="payment-availability"} / (1 - openslo_slo_objective{openslo_slo_name="payment-availability"}) >= 3.000000)
+    (
+    openslo_sli_error_rate_2h{openslo_slo_name="payment-availability"} / (1 - openslo_slo_objective{openslo_slo_name="payment-availability"}) >= 3.000000)
     or
-    (openslo_sli_error_rate_6h{openslo_slo_name="payment-availability"} / (1 - openslo_slo_objective{openslo_slo_name="payment-availability"}) >= 1.000000)
+    (
+    openslo_sli_error_rate_6h{openslo_slo_name="payment-availability"} / (1 - openslo_slo_objective{openslo_slo_name="payment-availability"}) >= 1.000000)
+  for: 15m
   labels:
-    severity: ticket
+    openslo_alert_severity: ticket
 ```
 
-The same name across severities - `severity` is the discriminator - matches the way Prometheus alerts are typically structured.
-
-## Run
-
-```
-opensloctl generate -f examples/multi-burn-slo -o output/
-ls output/
-# payment-availability-rules.yaml
-```
+The severity is part of the alert name and also carried in the `openslo_alert_severity` label.
 
 ## When to use this kind
 
-Use `multi-burn-rate` when you want multiple burn-rate windows without the short/long AND pairing. If you need paired short+long windows, upgrade to [`multi-window-multi-burn-rate`](../../#multi-window-multi-burn-rate--sre-%C2%A76-recommended).
+Use `multi-burn-rate` when you want multiple burn-rate windows without the short/long AND pairing. For paired short+long windows, see [`multi-window-multi-burn-rate`](../../README.md#multi-window-multi-burn-rate).

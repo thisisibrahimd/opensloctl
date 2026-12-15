@@ -1,20 +1,23 @@
-# `error-rate-slo` - Checkout availability with raw error-rate alerting
+# Checkout availability with raw error-rate alerting
 
-Demonstrates the [`error-rate`](../README.md#error-rate--sre-%C2%A7%C2%A7-13) alerting strategy. The simplest possible setup: one `error-rate` condition per severity, comparing the SLI error rate directly to an absolute threshold.
+This example shows the [`error-rate`](../../README.md#error-rate) strategy: one condition per severity that compares the SLI error rate directly to an absolute threshold. Use it when you want alerting with no burn-rate calculation. After you run it, you have one rules file with a page alert and a ticket alert.
 
 ## Strategy
 
-From the SRE Workbook §§ 1–3, the "target error rate" / "increased alert window" / "alert on incrementing duration" patterns all share the same expression shape - the only differences are:
+The SRE Workbook §§ 1–3 patterns ("target error rate", "increased alert window", "alert on incrementing duration") share the same expression shape. They differ in two ways:
 
-1. `lookbackWindow` length (short vs long)
-2. Whether `alertAfter` is set (maps to Prom `for:`)
+1. `lookbackWindow` length (short vs long).
+2. Whether `alertAfter` is set (maps to Prometheus `for:`).
 
-So we collapse all three into a single kind: `error-rate`.
+opensloctl collapses all three into a single kind: `error-rate`.
 
 ## Files
 
-```
+The bundle contains these specs:
+
+```text
 error-rate-slo/
+├── README.md
 ├── service.yaml                       # "checkout" service
 ├── sli.yaml                           # ratioMetric: success / total checkout requests
 ├── alert-condition-page.yaml          # kind: error-rate, threshold: 0.001, window 5m
@@ -27,6 +30,8 @@ error-rate-slo/
 ```
 
 ## Spec diagram
+
+The SLO, SLI, conditions, policies, and notification targets connect like this:
 
 ```text
                                               ┌─────────────────────┐
@@ -58,36 +63,51 @@ error-rate-slo/
                                            └──────────────────────┘
 ```
 
-## Generated rules (highlights)
+## Run the example
 
-The generator renders a single file `checkout-availability-rules.yaml` containing both recording rules and an `openslo-alerts-checkout-availability` group. The alert group has two `error-rate` alerts (one per severity, same name).
+From the repository root:
+
+1. Validate the specs:
+
+   ```bash
+   opensloctl validate -f examples/error-rate-slo
+   ```
+
+2. Generate the rules:
+
+   ```bash
+   opensloctl generate -f examples/error-rate-slo -o output/
+   ```
+
+3. Confirm that `checkout-availability-rules.yaml` exists:
+
+   ```bash
+   ls output/
+   ```
+
+## Generated rules
+
+The generator renders `checkout-availability-rules.yaml` with recording rules and an `openslo-alerts-checkout-availability` group. The group has two `error-rate` alerts, one per severity:
 
 ```yaml
-- alert: CheckoutAvailabilityErrorRate
-  expr: openslo_sli_error_rate_5m{openslo_slo_name="checkout-availability"} >= 0.001000
+- alert: CheckoutAvailabilityErrorRatePage
+  expr: |-
+    (
+    openslo_sli_error_rate_5m{openslo_slo_name="checkout-availability"} >= 0.001000)
   for: 2m
   labels:
-    severity: page
-- alert: CheckoutAvailabilityErrorRate
-  expr: openslo_sli_error_rate_1h{openslo_slo_name="checkout-availability"} >= 0.005000
-  for: "
+    openslo_alert_severity: page
+- alert: CheckoutAvailabilityErrorRateTicket
+  expr: |-
+    (
+    openslo_sli_error_rate_1h{openslo_slo_name="checkout-availability"} >= 0.005000)
+  for: 30m
   labels:
-    severity: ticket
+    openslo_alert_severity: ticket
 ```
 
-Validation that fires at load time:
-
-- `kind: error-rate` (accepted ✓)
-- `threshold: 0.001` and `threshold: 0.005` both in `(0, 1]` ✓
-
-## Run
-
-```
-opensloctl generate -f examples/error-rate-slo -o output/
-ls output/
-# checkout-availability-rules.yaml
-```
+Validation at load time accepts `kind: error-rate`; both thresholds (`0.001` and `0.005`) are in `(0, 1]`.
 
 ## When to use this kind
 
-Pick `error-rate` when you want the simplest possible burn-free alerting setup. The threshold is the **error rate itself**, not a burn multiplier - easy to reason about, but lacks the smoothing that burn rates provide against short bursts.
+Use `error-rate` when you want alerting without a burn multiplier. The threshold is the error rate itself, which is easy to reason about, but it doesn't smooth out short bursts the way burn rates do.

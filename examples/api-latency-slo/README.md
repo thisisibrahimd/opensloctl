@@ -1,15 +1,18 @@
-# `api-latency-slo` - API latency with single-window burn-rate alerting
+# API latency with single-window burn-rate alerting
 
-Demonstrates the [`burn-rate`](../README.md#burn-rate--sre-%C2%A74) alerting strategy (SRE Workbook § 4). One burn-rate condition per severity, no tiering.
+This example shows the [`burn-rate`](../../README.md#burn-rate) strategy (SRE Workbook § 4) on a latency SLI. It's for anyone choosing an alerting strategy who wants one condition per severity and no tiering. After you run it, you have one generated rules file with a page alert and a ticket alert.
 
 ## Strategy
 
-The simplest meaningful burn-rate alert. Each severity has a single burn-rate multiplier over a single lookback window. No OR-ed windows, no AND-ed tiers - just one threshold and one window per severity.
+Each severity has a single burn-rate multiplier over a single lookback window: one threshold and one window per severity, no OR-ed windows or AND-ed tiers.
 
 ## Files
 
-```
+The bundle contains these specs:
+
+```text
 api-latency-slo/
+├── README.md
 ├── service.yaml                       # "api-gateway" service
 ├── datasource.yaml                    # Prometheus datasource
 ├── sli.yaml                           # thresholdMetric: P99 latency (histogram_quantile)
@@ -23,6 +26,8 @@ api-latency-slo/
 ```
 
 ## Spec diagram
+
+The SLO, SLI, conditions, policies, and notification targets connect like this:
 
 ```text
                                               ┌─────────────────────┐
@@ -51,35 +56,49 @@ api-latency-slo/
                                            └──────────────────────┘
 ```
 
-## Generated rules (highlights)
+## Run the example
 
-```
-opensloctl generate -f examples/api-latency-slo -o output/
-```
+From the repository root:
 
-The generator renders `api-latency-slo-rules.yaml` containing the SLO info recordings, windowed SLI recordings (P99 over 5m, 30m, 1h, …) and an `openslo-alerts-api-latency-slo` group with a single alert per severity:
+1. Validate the specs:
+
+   ```bash
+   opensloctl validate -f examples/api-latency-slo
+   ```
+
+2. Generate the rules:
+
+   ```bash
+   opensloctl generate -f examples/api-latency-slo -o output/
+   ```
+
+3. Confirm that `api-latency-slo-rules.yaml` exists:
+
+   ```bash
+   ls output/
+   ```
+
+## Generated rules
+
+The generator renders `api-latency-slo-rules.yaml` with the SLO info recordings, windowed SLI recordings (P99 over 5m, 30m, 1h, and so on), and an `openslo-alerts-api-latency-slo` group with one alert per severity:
 
 ```yaml
-- alert: ApiLatencySloBurnRate
-  expr: openslo_sli_error_rate_5m{openslo_slo_name="api-latency-slo"} / (1 - openslo_slo_objective{openslo_slo_name="api-latency-slo"}) >= 14.400000
+- alert: ApiLatencySloBurnRatePage
+  expr: |-
+    (
+    openslo_sli_error_rate_5m{openslo_slo_name="api-latency-slo"} / (1 - openslo_slo_objective{openslo_slo_name="api-latency-slo"}) >= 14.400000)
   for: 2m
   labels:
-    severity: page
-- alert: ApiLatencySloBurnRate
-  expr: openslo_sli_error_rate_2h{openslo_slo_name="api-latency-slo"} / (1 - openslo_slo_objective{openslo_slo_name="api-latency-slo"}) >= 3.000000
+    openslo_alert_severity: page
+- alert: ApiLatencySloBurnRateTicket
+  expr: |-
+    (
+    openslo_sli_error_rate_2h{openslo_slo_name="api-latency-slo"} / (1 - openslo_slo_objective{openslo_slo_name="api-latency-slo"}) >= 3.000000)
   for: 15m
   labels:
-    severity: ticket
-```
-
-## Run
-
-```
-opensloctl generate -f examples/api-latency-slo -o output/
-ls output/
-# api-latency-slo-rules.yaml
+    openslo_alert_severity: ticket
 ```
 
 ## When to use this kind
 
-`burn-rate` is the simplest burn-based alert - useful when you only want one threshold per severity and don't need the smoothing that paired short+long windows provide. For better noise immunity, upgrade to [`multi-window-multi-burn-rate`](../README.md#multi-window-multi-burn-rate--sre-%C2%A76-recommended).
+`burn-rate` is the simplest burn-based alert. Use it when you want one threshold per severity and don't need the smoothing that paired short+long windows provide. For better noise immunity, see [`multi-window-multi-burn-rate`](../../README.md#multi-window-multi-burn-rate).
