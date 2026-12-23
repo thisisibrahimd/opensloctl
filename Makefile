@@ -1,46 +1,60 @@
-REGISTRY_DIR := semconv/registry
+# Entry point. Namespaced targets live in tasks/Makefile.*; see `make help`.
+.DEFAULT_GOAL := default
 
-.PHONY: semconv-generate
-semconv-generate:
-	weaver registry generate --v2 --registry $(REGISTRY_DIR) --templates ./semconv/templates/ go ./pkg/semconv/
-	gofmt -w ./pkg/semconv/semconv_gen.go
+GO ?= go
+WEAVER ?= weaver
+GOLANGCI_LINT ?= golangci-lint
+BINARY ?= opensloctl
+REGISTRY_DIR ?= semconv/registry
+FILE ?= examples/api-latency-slo
+OUTPUT ?= output/
+BASE ?=
 
-.PHONY: semconv-check
-semconv-check:
-	weaver registry check --v2 -r $(REGISTRY_DIR)
+-include tasks/Makefile.*
 
-.PHONY: semconv-stats
-semconv-stats:
-	weaver registry stats -r $(REGISTRY_DIR)
+.PHONY: default all deps build install help
+.PHONY: lint test tidy generate load validate
+.PHONY: semconv-generate semconv-check semconv-stats semconv-json semconv-diff
 
-.PHONY: semconv-json
-semconv-json:
-	weaver registry json-schema -r $(REGISTRY_DIR)
+default: help
 
-.PHONY: semconv-diff
-semconv-diff:
-	weaver registry diff --v2 --registry $(REGISTRY_DIR) --baseline-registry $(REGISTRY_DIR)@$(BASE)
+### Install the tools declared in mise.toml
+deps:
+	@mise install
 
-.PHONY: build
-build:
-	go build -o opensloctl .
+### Run lint, tests, and a build
+all: deps go/lint go/test go/build
 
-.PHONY: lint
-lint:
-	golangci-lint run
+### Build the CLI binary
+build: go/build
 
-.PHONY: test
-test:
-	go test ./...
+### Install the CLI binary into GOBIN
+install: go/install
 
-.PHONY: generate
-generate:
-	go run . generate -f $(FILE) -o $(OUTPUT)
+### Show this help screen
+help:
+	@printf "Available targets:\n\n"
+	@awk '/^[a-zA-Z0-9_:%\/-]+/ { \
+	  if (match(lastLine, /^##+ /)) { \
+	    helpCommand = $$1; \
+	    helpMessage = lastLine; \
+	    sub(/^##+ /, "", helpMessage); \
+	    gsub(":+$$", "", helpCommand); \
+	    printf "  \x1b[32;01m%-35s\x1b[0m %s\n", helpCommand, helpMessage; \
+	  } \
+	} \
+	{ lastLine = $$0 }' $(MAKEFILE_LIST) | sort -u
+	@printf "\n"
 
-.PHONY: load
-load:
-	go run . load -f $(FILE)
-
-.PHONY: tidy
-tidy:
-	go mod tidy
+# Legacy aliases. The canonical namespaced targets are in tasks/Makefile.*.
+semconv-generate: semconv/generate
+semconv-check: semconv/check
+semconv-stats: semconv/stats
+semconv-json: semconv/json
+semconv-diff: semconv/diff
+lint: go/lint
+test: go/test
+tidy: go/tidy
+generate: go/generate
+load: go/load
+validate: go/validate

@@ -1,0 +1,27 @@
+.PHONY: semconv/deps semconv/generate semconv/check semconv/stats semconv/json semconv/diff
+
+### Check that weaver is installed
+semconv/deps:
+	@command -v $(WEAVER) >/dev/null 2>&1 || { echo "weaver is required; run make deps" >&2; exit 1; }
+
+### Generate Go constants from the registry
+semconv/generate: semconv/deps
+	$(WEAVER) registry generate --v2 --registry $(REGISTRY_DIR) --templates ./semconv/templates/ go ./pkg/semconv/
+	gofmt -w ./pkg/semconv/semconv_gen.go
+
+### Validate the registry schema
+semconv/check: semconv/deps
+	$(WEAVER) registry check --v2 -r $(REGISTRY_DIR)
+
+### Show registry statistics
+semconv/stats: semconv/deps
+	$(WEAVER) registry stats -r $(REGISTRY_DIR)
+
+### Output the registry JSON schema
+semconv/json: semconv/deps
+	$(WEAVER) registry json-schema -r $(REGISTRY_DIR)
+
+### Detect breaking changes against the BASE ref
+semconv/diff: semconv/deps
+	@test -n "$(BASE)" || { echo "BASE is required, for example: make semconv/diff BASE=v0.2.0" >&2; exit 1; }
+	$(WEAVER) registry diff --v2 --registry $(REGISTRY_DIR) --baseline-registry $(REGISTRY_DIR)@$(BASE)

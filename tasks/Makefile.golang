@@ -1,0 +1,33 @@
+.PHONY: go/build go/install go/lint go/test go/tidy go/load go/validate go/generate
+
+### Build the CLI binary
+go/build:
+	$(GO) build -o $(BINARY) .
+
+### Install the CLI binary into GOBIN
+go/install:
+	$(GO) install .
+
+### Run golangci-lint
+go/lint:
+	$(GOLANGCI_LINT) run
+
+### Run the Go test suite
+go/test:
+	$(GO) test ./...
+
+### Tidy go.mod and go.sum
+go/tidy:
+	$(GO) mod tidy
+
+### Load and print OpenSLO specs
+go/load:
+	$(GO) run . load -f $(FILE)
+
+### Validate OpenSLO specs without writing files
+go/validate:
+	$(GO) run . validate -f $(FILE)
+
+### Generate Prometheus rules from OpenSLO specs
+go/generate:
+	$(GO) run . generate -f $(FILE) -o $(OUTPUT)
